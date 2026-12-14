@@ -1,13 +1,29 @@
 <!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<button id="undo">↩ 되돌리기</button>
+<form id="login" style="display:none;position:fixed;inset:0;z-index:10;background:#fff;text-align:center;padding-top:80px">
+    <h2>형성평가</h2>
+    <p><input id="sid" placeholder="학번" autocapitalize="off" required></p>
+    <p><input id="pw" type="password" placeholder="비밀번호" required></p>
+    <button>로그인</button>
+    <p id="err"></p>
+</form>
+<div style="position:sticky;top:0;z-index:1;background:#fff;padding:8px">
+    <button id="prev">◀ 이전</button>
+    <span id="num">1</span>
+    <button id="next">다음 ▶</button>
+    <button id="undo">↩ 되돌리기</button>
+    <button id="submit">제출</button>
+    <button id="logout">로그아웃</button>
+    <div id="result"></div>
+</div>
 <div style="position:relative">
     <canvas id="pdf" style="width:100%"></canvas>
     <canvas id="ink" style="position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none"></canvas>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
     pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -24,12 +40,16 @@
         messagingSenderId: "898437542506",
         appId: "1:898437542506:web:8cc41631db245c153c1013"
     });
-    const id = (prompt("번호를 입력하세요") || "").replace(/\D/g, "") || "0";
-    const strokes = firebase.database().ref("live/" + id + "/strokes");
+    let id, me;           // 로그인 후에 정해짐
+    let strokes;          // 현재 쪽의 필기 저장 위치
     let stroke;
+    let doc, pageNo = 1;
+    let busy = true;      // 쪽을 불러오는 동안에는 쓰기 금지
 
     async function redraw() {   // 저장된 필기 다시 그리기
-        const saved = await strokes.once("value");
+        const target = strokes;
+        const saved = await target.once("value");
+        if (target !== strokes) return;   // 그새 쪽이 바뀌었으면 취소
         ctx.clearRect(0, 0, ink.width, ink.height);
         saved.forEach(s => {
             const pts = Object.values(s.val());
@@ -40,18 +60,37 @@
         });
     }
 
-    async function show() {
-        const doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
-        const page = await doc.getPage(1);
+    async function showPage(n) {
+        busy = true;
+        drawing = false;
+        pageNo = n;
+        strokes = me.child("pages/" + n + "/strokes");
+        me.child("page").set(n);          // 선생님에게 현재 쪽 알리기
+        document.getElementById("num").textContent = n + " / " + doc.numPages;
+        const page = await doc.getPage(n);
         const view = page.getViewport({ scale: 2 });
         pdf.width = ink.width = view.width;
         pdf.height = ink.height = view.height;
         ctx.lineWidth = 3;
         ctx.lineCap = "round";
         await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
-        redraw();
+        await redraw();
+        busy = false;
     }
-    show();
+
+    async function start() {
+        doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
+        const saved = await me.child("page").once("value");   // 보던 쪽부터
+        showPage(saved.val() || 1);
+    }
+    let drawing = false;
+
+    document.getElementById("prev").onclick = () => {
+        if (!busy && pageNo > 1) showPage(pageNo - 1);
+    };
+    document.getElementById("next").onclick = () => {
+        if (!busy && pageNo < doc.numPages) showPage(pageNo + 1);
+    };
 
     // 화면 좌표를 캔버스 좌표로 바꾸기
     function pos(e) {
@@ -59,9 +98,12 @@
         return [(e.clientX - r.left) * ink.width / r.width,
         (e.clientY - r.top) * ink.height / r.height];
     }
-    let drawing = false;
     ink.onpointerdown = e => {
-        if (e.pointerType === "touch") return;  // 손가락·손바닥 무시
+        if (e.pointerType === "touch") {   // 손가락은 스크롤만
+            if (!drawing) finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
+            return;
+        }
+        if (busy || locked) return;
         drawing = true;
         ctx.beginPath();
         ctx.moveTo(...pos(e));
@@ -69,16 +111,78 @@
         stroke.push(pos(e));
     };
     ink.onpointermove = e => {
-        if (!drawing || e.pointerType === "touch") return;
+        if (e.pointerType === "touch") {
+            if (finger && finger.id === e.pointerId && !drawing) {
+                scrollBy(finger.x - e.clientX, finger.y - e.clientY);
+                finger.x = e.clientX;
+                finger.y = e.clientY;
+            }
+            return;
+        }
+        if (!drawing) return;
         ctx.lineTo(...pos(e));
         ctx.stroke();
         stroke.push(pos(e));
     };
-    ink.onpointerup = ink.onpointercancel = () => drawing = false;
+    ink.onpointerup = ink.onpointercancel = e => {
+        if (e.pointerType === "touch") finger = null;
+        else drawing = false;
+    };
 
     document.getElementById("undo").onclick = async () => {
+        if (busy || locked) return;
         const last = await strokes.limitToLast(1).once("value");
         last.forEach(s => { s.ref.remove(); });
         redraw();
     };
+
+    // 제출
+    let locked = false;   // 제출하면 쓰기 잠금
+    let finger = null;
+    const submit = document.getElementById("submit");
+    submit.onclick = () => {
+        if (confirm("제출하면 더 이상 고칠 수 없어요. 제출할까요?")) {
+            me.child("submitted").set(Date.now());
+        }
+    };
+    function watch() {    // 제출 상태와 채점 결과 받기
+        me.child("submitted").on("value", s => {
+            locked = !!s.val();
+            if (locked) drawing = false;
+            submit.disabled = locked;
+            submit.textContent = locked ? "제출 완료" : "제출";
+        });
+        me.child("grade").on("value", s => {   // 선생님 채점 결과
+            const g = s.val();
+            document.getElementById("result").textContent =
+                g ? "점수: " + g.score + " / " + g.comment : "";
+        });
+    }
+
+    // 로그인
+    const auth = firebase.auth();
+    const login = document.getElementById("login");
+    login.onsubmit = async e => {
+        e.preventDefault();
+        const email = document.getElementById("sid").value.trim() + "@student.test";
+        try {
+            await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);   // 탭을 닫으면 로그아웃
+            await auth.signInWithEmailAndPassword(email, document.getElementById("pw").value);
+        } catch {
+            document.getElementById("err").textContent = "로그인에 실패했어요. 다시 확인해 주세요.";
+        }
+    };
+    document.getElementById("logout").onclick = async () => {
+        await auth.signOut();
+        location.reload();
+    };
+    auth.onAuthStateChanged(user => {
+        if (!user) return login.style.display = "block";
+        id = user.email.split("@")[0];
+        if (id === "teacher") return location.href = "teacher.html";
+        login.style.display = "none";
+        me = firebase.database().ref("live/" + id);
+        watch();
+        start();
+    });
 </script>

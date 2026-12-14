@@ -2,15 +2,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>선생님 화면</title>
-<select id="who">
-    <option value="">학생 선택</option>
-</select>
+<form id="login" style="display:none;position:fixed;inset:0;z-index:10;background:#fff;text-align:center;padding-top:80px">
+    <h2>선생님 로그인</h2>
+    <p><input id="sid" value="teacher" autocapitalize="off" required></p>
+    <p><input id="pw" type="password" placeholder="비밀번호" required></p>
+    <button>로그인</button>
+    <p id="err"></p>
+</form>
+<div style="position:sticky;top:0;z-index:1;background:#fff;padding:8px">
+    <select id="who">
+        <option value="">학생 선택</option>
+    </select>
+    <button id="prev">◀</button>
+    <span id="num"></span>
+    <button id="next">▶</button>
+    <label><input type="checkbox" id="follow" checked> 학생 따라가기</label>
+    <div>
+        <input id="score" placeholder="점수" size="4">
+        <input id="comment" placeholder="피드백" size="30">
+        <button id="save">채점 저장</button>
+        <button id="reopen">제출 취소</button>
+        <span id="msg"></span>
+        <button id="logout">로그아웃</button>
+    </div>
+</div>
 <div style="position:relative">
     <canvas id="pdf" style="width:100%"></canvas>
     <canvas id="ink" style="position:absolute;left:0;top:0;width:100%;height:100%"></canvas>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
     pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -28,14 +50,21 @@
         appId: "1:898437542506:web:8cc41631db245c153c1013"
     });
     const id = new URLSearchParams(location.search).get("id");
-    const strokes = firebase.database().ref("live/" + id + "/strokes");
     const who = document.getElementById("who");
-    firebase.database().ref("live").on("child_added", s =>
-        who.add(new Option(s.key + "번", s.key, false, s.key === id)));
+    function listStudents() {
+    firebase.database().ref("live").on("child_added", s => {
+        const option = new Option(s.key + "번", s.key, false, s.key === id);
+        who.add(option);
+        s.ref.child("submitted").on("value", v =>   // 제출 표시
+            option.textContent = s.key + "번" + (v.val() ? " ✅ 제출" : ""));
+    });
+    }
     who.onchange = () => location.search = "?id=" + who.value;
 
-    async function redraw() {   // 저장된 필기 다시 그리기
-        const saved = await strokes.once("value");
+    let doc, strokes;
+    let pageNo = 1;
+
+    function draw(saved) {   // 현재 쪽 필기 전체를 다시 그리기
         ctx.clearRect(0, 0, ink.width, ink.height);
         saved.forEach(s => {
             const pts = Object.values(s.val());
@@ -46,29 +75,93 @@
         });
     }
 
-    async function show() {
-        const doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
-        const page = await doc.getPage(1);
+    async function showPage(n) {
+        if (strokes) strokes.off();   // 이전 쪽 듣기 중단
+        pageNo = n;
+        document.getElementById("num").textContent = n + " / " + doc.numPages + "쪽";
+        const page = await doc.getPage(n);
         const view = page.getViewport({ scale: 2 });
         pdf.width = ink.width = view.width;
         pdf.height = ink.height = view.height;
         ctx.lineWidth = 3;
         ctx.lineCap = "round";
         await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
-
-        // 학생 필기를 받아서 그리기
-        strokes.on("child_added", s => {      // 새 획이 생기면
-            let last;
-            s.ref.on("child_added", p => {    // 점이 들어올 때마다
-                const [x, y] = p.val();
-                ctx.beginPath();
-                ctx.moveTo(...(last || [x, y]));
-                ctx.lineTo(x, y);
-                ctx.stroke();
-                last = [x, y];
-            });
-        });
-        strokes.on("child_removed", redraw);   // 되돌리기 반영
+        strokes = firebase.database().ref("live/" + id + "/pages/" + n + "/strokes");
+        strokes.on("value", draw);    // 쓰기·되돌리기 모두 반영
     }
-    show();
+
+    let queue = Promise.resolve();   // 쪽 전환을 순서대로 처리
+    function go(n) {
+        queue = queue.then(() => showPage(n));
+    }
+    const follow = document.getElementById("follow");
+    let studentPage = 1;
+
+    async function start() {
+        doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
+        if (!id) return go(1);
+        firebase.database().ref("live/" + id + "/page").on("value", s => {
+            studentPage = s.val() || 1;
+            if (follow.checked) go(studentPage);
+        });
+    }
+
+    function move(step) {
+        const n = pageNo + step;
+        if (!doc || n < 1 || n > doc.numPages) return;
+        follow.checked = false;
+        pageNo = n;
+        go(n);
+    }
+    document.getElementById("prev").onclick = () => move(-1);
+    document.getElementById("next").onclick = () => move(1);
+    follow.onchange = () => { if (follow.checked) go(studentPage); };
+
+    // 채점
+    const score = document.getElementById("score");
+    const comment = document.getElementById("comment");
+    const msg = document.getElementById("msg");
+    function grading() {
+    if (id) {
+        const me = firebase.database().ref("live/" + id);
+        me.child("grade").once("value").then(s => {
+            const g = s.val();
+            if (g) { score.value = g.score; comment.value = g.comment; }
+        });
+        document.getElementById("save").onclick = async () => {
+            await me.child("grade").set({ score: score.value, comment: comment.value });
+            msg.textContent = "저장됨";
+        };
+        document.getElementById("reopen").onclick = () => me.child("submitted").remove();
+    }
+    }
+
+    // 로그인
+    const auth = firebase.auth();
+    const login = document.getElementById("login");
+    login.onsubmit = async e => {
+        e.preventDefault();
+        const email = document.getElementById("sid").value.trim() + "@student.test";
+        try {
+            await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);   // 탭을 닫으면 로그아웃
+            await auth.signInWithEmailAndPassword(email, document.getElementById("pw").value);
+        } catch {
+            document.getElementById("err").textContent = "로그인에 실패했어요. 다시 확인해 주세요.";
+        }
+    };
+    document.getElementById("logout").onclick = async () => {
+        await auth.signOut();
+        location.reload();
+    };
+    auth.onAuthStateChanged(user => {
+        if (!user) return login.style.display = "block";
+        if (user.email !== "teacher@student.test") {
+            document.getElementById("err").textContent = "선생님 계정만 들어올 수 있어요.";
+            return auth.signOut();
+        }
+        login.style.display = "none";
+        listStudents();
+        start();
+        grading();
+    });
 </script>
