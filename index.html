@@ -2,28 +2,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>형성평가</title>
+<link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.json">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="apple-touch-icon" href="icon-192.png">
-<form id="login" style="display:none;position:fixed;inset:0;z-index:10;background:#fff;text-align:center;padding-top:80px">
+<form id="login" style="display:none">
+    <div class="card">
     <h2>형성평가</h2>
     <p><input id="sid" placeholder="학번" autocapitalize="off" required></p>
     <p><input id="pw" type="password" placeholder="비밀번호" required></p>
     <button>로그인</button>
     <p id="err"></p>
+    </div>
 </form>
-<div style="position:sticky;top:0;z-index:1;background:#fff;padding:8px">
-    <b id="title"></b>
-    <button id="prev">◀ 이전</button>
-    <span id="num">1</span>
-    <button id="next">다음 ▶</button>
-    <button id="eraser">지우개 켜기</button>
-    <button id="undo">↩ 되돌리기</button>
-    <button id="submit">제출</button>
-    <button id="logout">로그아웃</button>
+<div class="bar">
+    <div class="row">
+        <span class="brand">📝 형성평가</span>
+        <b id="title"></b>
+        <span class="space"></span>
+        <button id="logout" class="quiet">로그아웃</button>
+    </div>
+    <div class="row">
+        <div class="pager">
+            <button id="prev">◀</button>
+            <span id="num">1</span>
+            <button id="next">▶</button>
+        </div>
+        <span class="space"></span>
+        <button id="eraser" class="tool">지우개 켜기</button>
+        <button id="undo">↩ 되돌리기</button>
+        <button id="submit" class="primary">제출</button>
+    </div>
     <div id="result"></div>
 </div>
-<div style="position:relative">
+<div class="paper">
     <canvas id="pdf" style="width:100%"></canvas>
     <canvas id="ink" style="position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none"></canvas>
     <canvas id="red" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></canvas>
@@ -90,6 +102,7 @@
     let saved;            // 현재 쪽의 획 목록 (항상 최신)
     document.getElementById("eraser").onclick = e => {
         erasing = !erasing;
+        e.target.classList.toggle("on", erasing);
         drawing = false;
         e.target.textContent = erasing ? "✅ 지우개 끄기" : "지우개 켜기";
     };
