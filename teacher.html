@@ -13,6 +13,7 @@
     <select id="exam"></select>
     <button id="publish">학생에게 배포</button>
     <span id="now"></span>
+    <button id="boardButton">📋 전체 현황</button>
     <br>
     <select id="who">
         <option value="">학생 선택</option>
@@ -32,6 +33,13 @@
         <button id="pdfsave">PDF 저장</button>
         <button id="logout">로그아웃</button>
     </div>
+</div>
+<div id="board" style="display:none;padding:8px">
+    <p id="summary"></p>
+    <table border="1" cellpadding="8" style="border-collapse:collapse;text-align:center">
+        <thead><tr><th>학번</th><th>현재 쪽</th><th>획 수</th><th>제출</th><th>점수</th></tr></thead>
+        <tbody id="rows"></tbody>
+    </table>
 </div>
 <div style="position:relative">
     <canvas id="pdf" style="width:100%"></canvas>
@@ -216,6 +224,48 @@
         const target = marks;
         const last = await target.limitToLast(1).once("value");
         last.forEach(s => { s.ref.remove(); });
+    };
+
+    // 전체 학생 현황판
+    const board = document.getElementById("board");
+    let boardRef = null;
+    function drawBoard(snapshot) {
+        const all = snapshot.val() || {};
+        const rows = document.getElementById("rows");
+        rows.textContent = "";
+        let done = 0;
+        const keys = Object.keys(all).filter(k => all[k]).sort();
+        keys.forEach(key => {
+            const s = all[key];
+            let count = 0;
+            Object.values(s.pages || {}).forEach(p => {
+                if (p) count += Object.keys(p.strokes || {}).length;
+            });
+            if (s.submitted) done++;
+            const time = s.submitted
+                ? new Date(s.submitted).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })
+                : "-";
+            const tr = rows.insertRow();
+            [key, s.page || "-", count, time, s.grade ? s.grade.score : "-"].forEach(v =>
+                tr.insertCell().textContent = v);
+            tr.style.cursor = "pointer";
+            if (s.submitted) tr.style.background = "#e6f4ea";
+            tr.onclick = () => location.search = "?exam=" + encodeURIComponent(exam.id) + "&id=" + encodeURIComponent(key);
+        });
+        document.getElementById("summary").textContent =
+            "접속 " + keys.length + "명 · 제출 " + done + "명 (줄을 누르면 그 학생 화면으로)";
+    }
+    document.getElementById("boardButton").onclick = () => {
+        if (!base) return;
+        if (boardRef) {                       // 닫기
+            boardRef.off("value", drawBoard);
+            boardRef = null;
+            board.style.display = "none";
+        } else {                              // 열기
+            board.style.display = "block";
+            boardRef = firebase.database().ref(base);
+            boardRef.on("value", drawBoard);
+        }
     };
 
     // 답안 전체를 PDF로 저장

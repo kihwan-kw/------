@@ -17,6 +17,7 @@
     <button id="prev">◀ 이전</button>
     <span id="num">1</span>
     <button id="next">다음 ▶</button>
+    <button id="eraser">지우개 켜기</button>
     <button id="undo">↩ 되돌리기</button>
     <button id="submit">제출</button>
     <button id="logout">로그아웃</button>
@@ -84,8 +85,36 @@
         });
     }
 
+    // 지우개: 닿은 획을 통째로 지우기
+    let erasing = false;
+    let saved;            // 현재 쪽의 획 목록 (항상 최신)
+    document.getElementById("eraser").onclick = e => {
+        erasing = !erasing;
+        drawing = false;
+        e.target.textContent = erasing ? "✅ 지우개 끄기" : "지우개 켜기";
+    };
+    function distance(p, a, b) {   // 점 p와 선분 ab 사이의 거리
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const len = dx * dx + dy * dy;
+        let k = len ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len : 0;
+        k = Math.max(0, Math.min(1, k));
+        return Math.hypot(p[0] - a[0] - k * dx, p[1] - a[1] - k * dy);
+    }
+    function erase(p) {
+        const hits = [];
+        saved.forEach(s => {
+            const pts = Object.values(s.val());
+            if (pts.some((a, i) => distance(p, a, pts[i + 1] || a) < 15)) hits.push(s.ref);
+        });
+        if (!hits.length) return;
+        hits.forEach(ref => ref.remove());
+        redraw();
+    }
+
     async function showPage(n) {
         if (marks) marks.off();
+        if (strokes) strokes.off();
+        saved = null;
         busy = true;
         drawing = false;
         pageNo = n;
@@ -99,6 +128,7 @@
         ctx.lineWidth = 3;
         ctx.lineCap = "round";
         await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
+        strokes.on("value", s => { saved = s; });
         await redraw();
         marks = me.child("marks/" + n);
         marks.on("value", drawRed);
@@ -132,6 +162,7 @@
         }
         if (busy || locked) return;
         drawing = true;
+        if (erasing) return erase(pos(e));
         ctx.beginPath();
         ctx.moveTo(...pos(e));
         stroke = strokes.push();   // 새 획 시작
@@ -147,6 +178,7 @@
             return;
         }
         if (!drawing) return;
+        if (erasing) return erase(pos(e));
         ctx.lineTo(...pos(e));
         ctx.stroke();
         stroke.push(pos(e));
