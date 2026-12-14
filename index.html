@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<div style="position:relative">
+    <canvas id="pdf" style="width:100%"></canvas>
+    <canvas id="ink" style="position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none"></canvas>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const pdf = document.getElementById("pdf");
+    const ink = document.getElementById("ink");
+    const ctx = ink.getContext("2d");
+
+    async function show() {
+        const doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
+        const page = await doc.getPage(1);
+        const view = page.getViewport({ scale: 2 });
+        pdf.width = ink.width = view.width;
+        pdf.height = ink.height = view.height;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
+    }
+    show();
+
+    // 화면 좌표를 캔버스 좌표로 바꾸기
+    function pos(e) {
+        const r = ink.getBoundingClientRect();
+        return [(e.clientX - r.left) * ink.width / r.width,
+        (e.clientY - r.top) * ink.height / r.height];
+    }
+    let drawing = false;
+    ink.onpointerdown = e => {
+        if (e.pointerType === "touch") return;  // 손가락·손바닥 무시
+        drawing = true;
+        ctx.beginPath();
+        ctx.moveTo(...pos(e));
+    };
+    ink.onpointermove = e => {
+        if (!drawing || e.pointerType === "touch") return;
+        ctx.lineTo(...pos(e));
+        ctx.stroke();
+    };
+    ink.onpointerup = ink.onpointercancel = () => drawing = false;
+</script>
