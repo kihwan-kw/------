@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<button id="undo">↩ 되돌리기</button>
 <div style="position:relative">
     <canvas id="pdf" style="width:100%"></canvas>
     <canvas id="ink" style="position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none"></canvas>
@@ -27,6 +28,18 @@
     const strokes = firebase.database().ref("live/" + id + "/strokes");
     let stroke;
 
+    async function redraw() {   // 저장된 필기 다시 그리기
+        const saved = await strokes.once("value");
+        ctx.clearRect(0, 0, ink.width, ink.height);
+        saved.forEach(s => {
+            const pts = Object.values(s.val());
+            ctx.beginPath();
+            ctx.moveTo(...pts[0]);
+            pts.forEach(p => ctx.lineTo(...p));
+            ctx.stroke();
+        });
+    }
+
     async function show() {
         const doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
         const page = await doc.getPage(1);
@@ -36,6 +49,7 @@
         ctx.lineWidth = 3;
         ctx.lineCap = "round";
         await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
+        redraw();
     }
     show();
 
@@ -61,4 +75,10 @@
         stroke.push(pos(e));
     };
     ink.onpointerup = ink.onpointercancel = () => drawing = false;
+
+    document.getElementById("undo").onclick = async () => {
+        const last = await strokes.limitToLast(1).once("value");
+        last.forEach(s => { s.ref.remove(); });
+        redraw();
+    };
 </script>

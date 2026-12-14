@@ -34,6 +34,18 @@
         who.add(new Option(s.key + "번", s.key, false, s.key === id)));
     who.onchange = () => location.search = "?id=" + who.value;
 
+    async function redraw() {   // 저장된 필기 다시 그리기
+        const saved = await strokes.once("value");
+        ctx.clearRect(0, 0, ink.width, ink.height);
+        saved.forEach(s => {
+            const pts = Object.values(s.val());
+            ctx.beginPath();
+            ctx.moveTo(...pts[0]);
+            pts.forEach(p => ctx.lineTo(...p));
+            ctx.stroke();
+        });
+    }
+
     async function show() {
         const doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
         const page = await doc.getPage(1);
@@ -56,6 +68,7 @@
                 last = [x, y];
             });
         });
+        strokes.on("child_removed", redraw);   // 되돌리기 반영
     }
     show();
 </script>
