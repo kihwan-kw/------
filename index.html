@@ -23,7 +23,8 @@
         messagingSenderId: "898437542506",
         appId: "1:898437542506:web:8cc41631db245c153c1013"
     });
-    const strokes = firebase.database().ref("live/student1/strokes");
+    const id = (prompt("번호를 입력하세요") || "").replace(/\D/g, "") || "0";
+    const strokes = firebase.database().ref("live/" + id + "/strokes");
     let stroke;
 
     async function show() {
