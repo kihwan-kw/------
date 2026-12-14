@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>형성평가</title>
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-192.png">
 <form id="login" style="display:none;position:fixed;inset:0;z-index:10;background:#fff;text-align:center;padding-top:80px">
     <h2>형성평가</h2>
     <p><input id="sid" placeholder="학번" autocapitalize="off" required></p>
@@ -20,6 +24,7 @@
 <div style="position:relative">
     <canvas id="pdf" style="width:100%"></canvas>
     <canvas id="ink" style="position:absolute;left:0;top:0;width:100%;height:100%;touch-action:none"></canvas>
+    <canvas id="red" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></canvas>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -60,7 +65,25 @@
         });
     }
 
+    const red = document.getElementById("red");   // 선생님 빨간펜 층
+    const rctx = red.getContext("2d");
+    let marks;            // 현재 쪽의 빨간펜 저장 위치
+    function drawRed(saved) {
+        rctx.clearRect(0, 0, red.width, red.height);
+        rctx.strokeStyle = "red";
+        rctx.lineWidth = 3;
+        rctx.lineCap = "round";
+        saved.forEach(s => {
+            const pts = Object.values(s.val());
+            rctx.beginPath();
+            rctx.moveTo(...pts[0]);
+            pts.forEach(p => rctx.lineTo(...p));
+            rctx.stroke();
+        });
+    }
+
     async function showPage(n) {
+        if (marks) marks.off();
         busy = true;
         drawing = false;
         pageNo = n;
@@ -69,12 +92,14 @@
         document.getElementById("num").textContent = n + " / " + doc.numPages;
         const page = await doc.getPage(n);
         const view = page.getViewport({ scale: 2 });
-        pdf.width = ink.width = view.width;
-        pdf.height = ink.height = view.height;
+        pdf.width = ink.width = red.width = view.width;
+        pdf.height = ink.height = red.height = view.height;
         ctx.lineWidth = 3;
         ctx.lineCap = "round";
         await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
         await redraw();
+        marks = me.child("marks/" + n);
+        marks.on("value", drawRed);
         busy = false;
     }
 

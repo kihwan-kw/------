@@ -23,14 +23,19 @@
         <button id="save">채점 저장</button>
         <button id="reopen">제출 취소</button>
         <span id="msg"></span>
+        <button id="pen">✏️ 빨간펜 켜기</button>
+        <button id="redundo">↩ 첨삭 되돌리기</button>
+        <button id="pdfsave">PDF 저장</button>
         <button id="logout">로그아웃</button>
     </div>
 </div>
 <div style="position:relative">
     <canvas id="pdf" style="width:100%"></canvas>
     <canvas id="ink" style="position:absolute;left:0;top:0;width:100%;height:100%"></canvas>
+    <canvas id="red" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></canvas>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
@@ -75,19 +80,43 @@
         });
     }
 
+    const red = document.getElementById("red");   // 선생님 빨간펜 층
+    const rctx = red.getContext("2d");
+    let marks;            // 현재 쪽의 빨간펜 저장 위치
+    function drawRed(saved) {
+        rctx.clearRect(0, 0, red.width, red.height);
+        rctx.strokeStyle = "red";
+        rctx.lineWidth = 3;
+        rctx.lineCap = "round";
+        saved.forEach(s => {
+            const pts = Object.values(s.val());
+            rctx.beginPath();
+            rctx.moveTo(...pts[0]);
+            pts.forEach(p => rctx.lineTo(...p));
+            rctx.stroke();
+        });
+    }
+
     async function showPage(n) {
+        if (marks) marks.off();
+        marks = null;          // 불러오는 동안에는 첨삭 금지
+        mark = null;
         if (strokes) strokes.off();   // 이전 쪽 듣기 중단
         pageNo = n;
         document.getElementById("num").textContent = n + " / " + doc.numPages + "쪽";
         const page = await doc.getPage(n);
         const view = page.getViewport({ scale: 2 });
-        pdf.width = ink.width = view.width;
-        pdf.height = ink.height = view.height;
+        pdf.width = ink.width = red.width = view.width;
+        pdf.height = ink.height = red.height = view.height;
         ctx.lineWidth = 3;
         ctx.lineCap = "round";
         await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
         strokes = firebase.database().ref("live/" + id + "/pages/" + n + "/strokes");
         strokes.on("value", draw);    // 쓰기·되돌리기 모두 반영
+        if (id) {
+            marks = firebase.database().ref("live/" + id + "/marks/" + n);
+            marks.on("value", drawRed);
+        }
     }
 
     let queue = Promise.resolve();   // 쪽 전환을 순서대로 처리
@@ -135,6 +164,105 @@
         document.getElementById("reopen").onclick = () => me.child("submitted").remove();
     }
     }
+
+    // 빨간펜 첨삭
+    const pen = document.getElementById("pen");
+    let penOn = false;
+    let mark = null;      // 지금 긋는 획
+    pen.onclick = () => {
+        penOn = !penOn;
+        mark = null;
+        red.style.pointerEvents = penOn ? "auto" : "none";
+        red.style.touchAction = penOn ? "none" : "auto";
+        pen.textContent = penOn ? "✏️ 빨간펜 끄기" : "✏️ 빨간펜 켜기";
+    };
+    function pos(e) {
+        const r = red.getBoundingClientRect();
+        return [(e.clientX - r.left) * red.width / r.width,
+                (e.clientY - r.top) * red.height / r.height];
+    }
+    red.onpointerdown = e => {
+        if (!marks || e.pointerType === "touch") return;
+        red.setPointerCapture(e.pointerId);
+        mark = marks.push();
+        mark.push(pos(e));      // 저장하면 drawRed가 화면에 그려줌
+    };
+    red.onpointermove = e => { if (mark) mark.push(pos(e)); };
+    red.onpointerup = red.onpointercancel = () => mark = null;
+    document.getElementById("redundo").onclick = async () => {
+        if (!marks) return;
+        const target = marks;
+        const last = await target.limitToLast(1).once("value");
+        last.forEach(s => { s.ref.remove(); });
+    };
+
+    // 답안 전체를 PDF로 저장
+    const pdfsave = document.getElementById("pdfsave");
+    pdfsave.onclick = async () => {
+        if (!id || !doc) return alert("먼저 학생을 선택하세요.");
+        pdfsave.disabled = true;
+        msg.textContent = "PDF 만드는 중...";
+        try {
+            const data = (await firebase.database().ref("live/" + id).once("value")).val() || {};
+            let out;
+            for (let n = 1; n <= doc.numPages; n++) {
+                const page = await doc.getPage(n);
+                const view = page.getViewport({ scale: 2 });
+                const sheet = document.createElement("canvas");   // 화면에 안 보이는 도화지
+                sheet.width = view.width;
+                sheet.height = view.height;
+                const g = sheet.getContext("2d");
+                await page.render({ canvasContext: g, viewport: view }).promise;
+
+                // 학생 필기
+                g.lineWidth = 3;
+                g.lineCap = "round";
+                const saved = (data.pages && data.pages[n] && data.pages[n].strokes) || {};
+                Object.keys(saved).sort().forEach(key => {
+                    const pts = Object.values(saved[key]);
+                    g.beginPath();
+                    g.moveTo(...pts[0]);
+                    pts.forEach(p => g.lineTo(...p));
+                    g.stroke();
+                });
+
+                // 빨간펜 첨삭
+                g.strokeStyle = "red";
+                const fixed = (data.marks && data.marks[n]) || {};
+                Object.keys(fixed).sort().forEach(key => {
+                    const pts = Object.values(fixed[key]);
+                    g.beginPath();
+                    g.moveTo(...pts[0]);
+                    pts.forEach(p => g.lineTo(...p));
+                    g.stroke();
+                });
+
+                // 첫 쪽 오른쪽 위에 학번과 점수
+                if (n === 1) {
+                    g.fillStyle = "red";
+                    g.font = "bold 32px sans-serif";
+                    g.textAlign = "right";
+                    g.fillText("학번 " + id, sheet.width - 30, 45);
+                    if (data.grade) {
+                        g.fillText("점수: " + data.grade.score, sheet.width - 30, 88);
+                        g.fillText(data.grade.comment, sheet.width - 30, 131);
+                    }
+                }
+
+                const w = view.width / 2, h = view.height / 2;
+                const dir = w > h ? "l" : "p";
+                if (!out) out = new jspdf.jsPDF({ orientation: dir, unit: "pt", format: [w, h] });
+                else out.addPage([w, h], dir);
+                out.addImage(sheet.toDataURL("image/jpeg", 0.85), "JPEG", 0, 0, w, h);
+            }
+            out.save(id + ".pdf");
+            msg.textContent = "PDF 저장됨";
+        } catch (e) {
+            console.error(e);
+            msg.textContent = "PDF 저장 실패";
+        }
+        pdfsave.disabled = false;
+    };
 
     // 로그인
     const auth = firebase.auth();
