@@ -13,6 +13,7 @@
     <p id="err"></p>
 </form>
 <div style="position:sticky;top:0;z-index:1;background:#fff;padding:8px">
+    <b id="title"></b>
     <button id="prev">◀ 이전</button>
     <span id="num">1</span>
     <button id="next">다음 ▶</button>
@@ -46,6 +47,7 @@
         appId: "1:898437542506:web:8cc41631db245c153c1013"
     });
     let id, me;           // 로그인 후에 정해짐
+    let exam;             // 선생님이 배포한 평가지
     let strokes;          // 현재 쪽의 필기 저장 위치
     let stroke;
     let doc, pageNo = 1;
@@ -104,7 +106,7 @@
     }
 
     async function start() {
-        doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
+        doc = await pdfjsLib.getDocument({ url: exam.file, isEvalSupported: false }).promise;
         const saved = await me.child("page").once("value");   // 보던 쪽부터
         showPage(saved.val() || 1);
     }
@@ -201,13 +203,23 @@
         await auth.signOut();
         location.reload();
     };
-    auth.onAuthStateChanged(user => {
+    auth.onAuthStateChanged(async user => {
         if (!user) return login.style.display = "block";
         id = user.email.split("@")[0];
         if (id === "teacher") return location.href = "teacher.html";
         login.style.display = "none";
-        me = firebase.database().ref("live/" + id);
-        watch();
-        start();
+        const list = await (await fetch("exams.json", { cache: "no-store" })).json();
+        firebase.database().ref("current").on("value", s => {
+            const now = list.find(x => x.id === s.val()) || list[0];
+            if (exam) {
+                if (now.id !== exam.id) location.reload();   // 평가지가 바뀌면 새로 열기
+                return;
+            }
+            exam = now;
+            document.getElementById("title").textContent = exam.title;
+            me = firebase.database().ref("live/" + exam.id + "/" + id);
+            watch();
+            start();
+        });
     });
 </script>

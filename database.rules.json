@@ -1,18 +1,24 @@
 {
   "rules": {
+    "current": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email === 'teacher@student.test'"
+    },
     "live": {
       ".read": "auth != null && auth.token.email === 'teacher@student.test'",
-      "$id": {
-        ".read": "auth != null && (auth.token.email === 'teacher@student.test' || auth.token.email === $id + '@student.test')",
-        ".write": "auth != null && auth.token.email === 'teacher@student.test'",
-        "page": {
-          ".write": "auth != null && auth.token.email === $id + '@student.test'"
-        },
-        "submitted": {
-          ".write": "auth != null && auth.token.email === $id + '@student.test' && !data.exists() && newData.exists()"
-        },
-        "pages": {
-          ".write": "auth != null && auth.token.email === $id + '@student.test' && !root.child('live/' + $id + '/submitted').exists()"
+      "$exam": {
+        "$id": {
+          ".read": "auth != null && (auth.token.email === 'teacher@student.test' || auth.token.email === $id + '@student.test')",
+          ".write": "auth != null && auth.token.email === 'teacher@student.test'",
+          "page": {
+            ".write": "auth != null && auth.token.email === $id + '@student.test'"
+          },
+          "submitted": {
+            ".write": "auth != null && auth.token.email === $id + '@student.test' && !data.exists() && newData.exists()"
+          },
+          "pages": {
+            ".write": "auth != null && auth.token.email === $id + '@student.test' && !root.child('live/' + $exam + '/' + $id + '/submitted').exists()"
+          }
         }
       }
     }

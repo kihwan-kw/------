@@ -10,6 +10,10 @@
     <p id="err"></p>
 </form>
 <div style="position:sticky;top:0;z-index:1;background:#fff;padding:8px">
+    <select id="exam"></select>
+    <button id="publish">학생에게 배포</button>
+    <span id="now"></span>
+    <br>
     <select id="who">
         <option value="">학생 선택</option>
     </select>
@@ -56,15 +60,33 @@
     });
     const id = new URLSearchParams(location.search).get("id");
     const who = document.getElementById("who");
+    const examSelect = document.getElementById("exam");
+    let exam;             // 지금 보고 있는 평가지
+    let base;             // 이 평가지의 저장 위치
     function listStudents() {
-    firebase.database().ref("live").on("child_added", s => {
+    firebase.database().ref(base).on("child_added", s => {
         const option = new Option(s.key + "번", s.key, false, s.key === id);
         who.add(option);
         s.ref.child("submitted").on("value", v =>   // 제출 표시
             option.textContent = s.key + "번" + (v.val() ? " ✅ 제출" : ""));
     });
     }
-    who.onchange = () => location.search = "?id=" + who.value;
+    who.onchange = () => location.search = "?exam=" + encodeURIComponent(exam.id) + "&id=" + who.value;
+    examSelect.onchange = () => location.search = "?exam=" + encodeURIComponent(examSelect.value);
+
+    async function loadExams() {
+        const list = await (await fetch("exams.json", { cache: "no-store" })).json();
+        const current = (await firebase.database().ref("current").once("value")).val();
+        const want = new URLSearchParams(location.search).get("exam") || current;
+        exam = list.find(x => x.id === want) || list[0];
+        list.forEach(x => examSelect.add(new Option(x.title, x.id, false, x.id === exam.id)));
+        base = "live/" + exam.id;
+        firebase.database().ref("current").on("value", s => {
+            const now = list.find(x => x.id === s.val()) || list[0];
+            document.getElementById("now").textContent = "배포 중: " + now.title;
+        });
+        document.getElementById("publish").onclick = () => firebase.database().ref("current").set(exam.id);
+    }
 
     let doc, strokes;
     let pageNo = 1;
@@ -111,10 +133,10 @@
         ctx.lineWidth = 3;
         ctx.lineCap = "round";
         await page.render({ canvasContext: pdf.getContext("2d"), viewport: view }).promise;
-        strokes = firebase.database().ref("live/" + id + "/pages/" + n + "/strokes");
+        strokes = firebase.database().ref(base + "/" + id + "/pages/" + n + "/strokes");
         strokes.on("value", draw);    // 쓰기·되돌리기 모두 반영
         if (id) {
-            marks = firebase.database().ref("live/" + id + "/marks/" + n);
+            marks = firebase.database().ref(base + "/" + id + "/marks/" + n);
             marks.on("value", drawRed);
         }
     }
@@ -127,9 +149,9 @@
     let studentPage = 1;
 
     async function start() {
-        doc = await pdfjsLib.getDocument({ url: "test.pdf", isEvalSupported: false }).promise;
+        doc = await pdfjsLib.getDocument({ url: exam.file, isEvalSupported: false }).promise;
         if (!id) return go(1);
-        firebase.database().ref("live/" + id + "/page").on("value", s => {
+        firebase.database().ref(base + "/" + id + "/page").on("value", s => {
             studentPage = s.val() || 1;
             if (follow.checked) go(studentPage);
         });
@@ -152,7 +174,7 @@
     const msg = document.getElementById("msg");
     function grading() {
     if (id) {
-        const me = firebase.database().ref("live/" + id);
+        const me = firebase.database().ref(base + "/" + id);
         me.child("grade").once("value").then(s => {
             const g = s.val();
             if (g) { score.value = g.score; comment.value = g.comment; }
@@ -203,7 +225,7 @@
         pdfsave.disabled = true;
         msg.textContent = "PDF 만드는 중...";
         try {
-            const data = (await firebase.database().ref("live/" + id).once("value")).val() || {};
+            const data = (await firebase.database().ref(base + "/" + id).once("value")).val() || {};
             let out;
             for (let n = 1; n <= doc.numPages; n++) {
                 const page = await doc.getPage(n);
@@ -255,7 +277,7 @@
                 else out.addPage([w, h], dir);
                 out.addImage(sheet.toDataURL("image/jpeg", 0.85), "JPEG", 0, 0, w, h);
             }
-            out.save(id + ".pdf");
+            out.save(exam.id + "_" + id + ".pdf");
             msg.textContent = "PDF 저장됨";
         } catch (e) {
             console.error(e);
@@ -281,13 +303,14 @@
         await auth.signOut();
         location.reload();
     };
-    auth.onAuthStateChanged(user => {
+    auth.onAuthStateChanged(async user => {
         if (!user) return login.style.display = "block";
         if (user.email !== "teacher@student.test") {
             document.getElementById("err").textContent = "선생님 계정만 들어올 수 있어요.";
             return auth.signOut();
         }
         login.style.display = "none";
+        await loadExams();
         listStudents();
         start();
         grading();
