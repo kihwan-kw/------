@@ -30,6 +30,7 @@
         </div>
         <span class="space"></span>
         <button id="eraser" class="tool">지우개 켜기</button>
+        <button id="finger" class="tool">✋ 손가락으로 쓰기</button>
         <button id="undo">↩ 되돌리기</button>
         <button id="submit" class="primary">제출</button>
     </div>
@@ -99,6 +100,14 @@
 
     // 지우개: 닿은 획을 통째로 지우기
     let erasing = false;
+    let fingerWrite = false;   // 켜면 손가락도 펜처럼 글씨가 써짐 (휴대폰용)
+    document.getElementById("finger").onclick = e => {
+        fingerWrite = !fingerWrite;
+        e.target.classList.toggle("on", fingerWrite);
+        e.target.textContent = fingerWrite ? "✅ 손가락 쓰기 끄기" : "✋ 손가락으로 쓰기";
+        drawing = false;
+        finger = null;
+    };
     let saved;            // 현재 쪽의 획 목록 (항상 최신)
     document.getElementById("eraser").onclick = e => {
         erasing = !erasing;
@@ -169,7 +178,7 @@
         (e.clientY - r.top) * ink.height / r.height];
     }
     ink.onpointerdown = e => {
-        if (e.pointerType === "touch") {   // 손가락은 스크롤만
+        if (e.pointerType === "touch" && !fingerWrite) {   // 손가락은 스크롤만
             if (!drawing) finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
             return;
         }
@@ -182,7 +191,7 @@
         stroke.push(pos(e));
     };
     ink.onpointermove = e => {
-        if (e.pointerType === "touch") {
+        if (e.pointerType === "touch" && !fingerWrite) {
             if (finger && finger.id === e.pointerId && !drawing) {
                 scrollBy(finger.x - e.clientX, finger.y - e.clientY);
                 finger.x = e.clientX;
@@ -197,7 +206,7 @@
         stroke.push(pos(e));
     };
     ink.onpointerup = ink.onpointercancel = e => {
-        if (e.pointerType === "touch") finger = null;
+        if (e.pointerType === "touch" && !fingerWrite) finger = null;
         else drawing = false;
     };
 
